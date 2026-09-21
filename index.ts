@@ -14,22 +14,25 @@ try {
     );
   }
 
-  const {payload} = github.context;
-  if (
-    !payload.comment ||
-    !payload.repository ||
-    !payload.repository.owner.login ||
-    !payload.issue ||
-    !payload.issue.title
-  ) {
-    throw new Error('No comment, repository, or issue found in the payload');
+  const {payload, eventName, actor} = github.context;
+  const isManual = eventName === 'workflow_dispatch';
+
+  if (!isManual && (!payload.comment || !payload.issue)) {
+    throw new Error('No comment or issue found in the payload');
   }
 
-  const ownerRepo = {
-    owner: payload.repository.owner.login,
-    repo: payload.repository.name,
-  };
+  const ownerRepo = github.context.repo;
+  const pullRequestNumber = isManual
+    ? Number(core.getInput('pull_request_number'))
+    : payload.issue.number;
 
+  if (!Number.isInteger(pullRequestNumber) || pullRequestNumber <= 0) {
+    throw new Error(
+      'A valid pull_request_number input is required for manual runs',
+    );
+  }
+
+  const triggeringUser = isManual ? actor : payload.comment.user.login;
   const branch = core.getInput('branch');
   const commentCommand = core.getInput('comment_command');
   const commentPrefix = core.getInput('comment_prefix');
@@ -38,6 +41,8 @@ try {
   const postInstallScript = core.getInput('post_install_script');
   const buildScript = core.getInput('build_script');
   const commentPackages = core.getInput('comment_packages');
+  const includePrivatePackages =
+    core.getInput('include_private_packages') === 'true';
   const cwd = core.getInput('cwd');
   const octokit = github.getOctokit(process.env.GITHUB_TOKEN);
   const releaseBranch =
@@ -52,18 +57,23 @@ try {
   const changesetBinary = path.join('node_modules/.bin/changeset');
   const versionPrefix = 'snapshot';
 
-  if (commentCommand.split(',').indexOf(payload.comment.body) !== -1) {
-    await octokit.rest.reactions.createForIssueComment({
-      ...ownerRepo,
-      comment_id: payload.comment.id,
-      content: 'eyes',
-    });
+  if (
+    isManual ||
+    commentCommand.split(',').indexOf(payload.comment.body) !== -1
+  ) {
+    if (!isManual) {
+      await octokit.rest.reactions.createForIssueComment({
+        ...ownerRepo,
+        comment_id: payload.comment.id,
+        content: 'eyes',
+      });
+    }
 
     // Check if user has permissions to run /snapit
     const actorPermission = (
       await octokit.rest.repos.getCollaboratorPermissionLevel({
         ...ownerRepo,
-        username: payload.comment.user.login,
+        username: triggeringUser,
       })
     ).data.permission;
 
@@ -72,7 +82,7 @@ try {
         'Only users with write permission to the repository can run /snapit';
       await octokit.rest.issues.createComment({
         ...ownerRepo,
-        issue_number: payload.issue.number,
+        issue_number: pullRequestNumber,
         body: errorMessage,
       });
       throw new Error(errorMessage);
@@ -81,10 +91,13 @@ try {
     // Check if pull request is from a forked repo
     const pullRequest = await octokit.rest.pulls.get({
       ...ownerRepo,
-      pull_number: payload.issue.number,
+      pull_number: pullRequestNumber,
     });
 
-    if (payload.repository.full_name !== pullRequest.data.head.repo.full_name) {
+    if (
+      `${ownerRepo.owner}/${ownerRepo.repo}` !==
+      pullRequest.data.head.repo.full_name
+    ) {
       throw new Error(
         '`/snapit` is not supported on pull requests from forked repositories.',
       );
@@ -92,7 +105,7 @@ try {
 
     await exec(
       'gh',
-      ['pr', 'checkout', payload.issue.number.toString()],
+      ['pr', 'checkout', pullRequestNumber.toString()],
       silentOption,
     );
 
@@ -142,7 +155,12 @@ try {
     const snapshots: Snapshot[] = [];
     packages.forEach(({packageJson}) => {
       const {name, version, private: isPrivate} = packageJson;
-      if (name && version && !isPrivate && version.includes(versionPrefix)) {
+      if (
+        name &&
+        version &&
+        (!isPrivate || includePrivatePackages) &&
+        version.includes(versionPrefix)
+      ) {
         const timestamp = version.split('-').at(-1);
         snapshots.push({
           package: name,
@@ -183,7 +201,7 @@ try {
       await exec('git', [
         'commit',
         '-m',
-        `${payload.issue.title} ${versionPrefix}-${snapshotTimestamp}`,
+        `${pullRequest.data.title} ${versionPrefix}-${snapshotTimestamp}`,
       ]);
       await exec('git', ['checkout', '-b', branch]);
       await exec('git', ['push', '--force', 'origin', branch]);
@@ -235,22 +253,24 @@ try {
       : `Test the snapshot${multiple ? 's' : ''} by updating your \`package.json\` with the newly published version${multiple ? 's' : ''}:`;
 
     const body =
-      `🫰✨ **Thanks @${payload.comment.user.login}! ${introMessage}` +
+      `🫰✨ **Thanks @${triggeringUser}! ${introMessage}` +
       `${commentPrefix ? commentPrefix + '  ' : ''}${defaultMessage}\n` +
       `${commentIsGlobal ? `${globalPackagesMessage}` : `${localDependenciesMessage}`}` +
       `${commentSuffix ? `\n\n${commentSuffix}` : ''}`;
 
     await octokit.rest.issues.createComment({
       ...ownerRepo,
-      issue_number: payload.issue.number,
+      issue_number: pullRequestNumber,
       body,
     });
 
-    await octokit.rest.reactions.createForIssueComment({
-      ...ownerRepo,
-      comment_id: payload.comment.id,
-      content: 'rocket',
-    });
+    if (!isManual) {
+      await octokit.rest.reactions.createForIssueComment({
+        ...ownerRepo,
+        comment_id: payload.comment.id,
+        content: 'rocket',
+      });
+    }
   }
 } catch (error) {
   core.setFailed(error.message);

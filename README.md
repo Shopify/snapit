@@ -4,9 +4,9 @@
 
 # /snapit
 
-> Create a snapshot NPM release with `/snapit` comment in a PR
+> Create a snapshot NPM release from a `/snapit` comment or manual workflow run
 
-This GitHub action allows for automation of [Changesets Snapshot Release](https://github.com/changesets/changesets/blob/main/docs/snapshot-releases.md) with the comment `/snapit` in a pull request. Snapshot releases are a way to release your changes for testing without updating the versions.
+This GitHub action automates [Changesets Snapshot Releases](https://github.com/changesets/changesets/blob/main/docs/snapshot-releases.md) from a `/snapit` pull request comment or a manual workflow run. Snapshot releases are a way to release your changes for testing without updating the versions.
 
 ## Usage
 
@@ -25,6 +25,12 @@ on:
   issue_comment:
     types:
       - created
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Pull request number to snapshot
+        required: true
+        type: number
 
 jobs:
   snapit:
@@ -51,9 +57,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_PROVENANCE: true
         with:
+          pull_request_number: ${{ inputs.pull_request_number }}
           build_script: pnpm build # Optional
           trigger_comment: /snapit # Default value not required
 ```
+
+Once this workflow is on the default branch, run it from the Actions page by entering a pull request number, or with `gh workflow run snapit.yml -f pull_request_number=123`.
 
 **Deploy to branch**
 
@@ -102,18 +111,20 @@ Use [NPM Trusted Publishers](https://docs.npmjs.com/trusted-publishers) with OID
 
 ## GitHub Action Inputs
 
-| Inputs (All Optional) | Description                                                                                                                                                          |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `trigger_comment`     | Default: `/snapit`. Comma seperated list of comments to write to trigger the creation of a snapshot.                                                                 |
-| `comment_prefix`      | Custom message to add to the beginning of the release GitHub comment. Default: "Test the snapshots by updating your package.json with the newly published versions:" |
-| `comment_suffix`      | Custom message to add to the end of the release GitHub comment.                                                                                                      |
-| `comment_packages`    | Filter to include specific packages in the release GitHub comment. Separate multiple packages with commas.                                                           |
-| `comment_is_global`   | If true, the generated GitHub comment will show the command to install your packages globally. Otherwise, shows a JSON example to update local dependencies.         |
-| `cwd`                 | If specified, the action will run all commands for snapit in the specified directory.                                                                                |
-| `branch`              | Push the changes to a branch instead of publishing to the NPM registry.                                                                                              |
-| `post_install_script` | If specified, will run a script after dependencies are installed.                                                                                                    |
-| `build_script`        | The build script to run before publishing.                                                                                                                           |
-| `release_branch`      | Default: `changeset-release/main`. If specified, will use this branch name in place of the default                                                                   |
+| Inputs (All Optional)      | Description                                                                                                                                                          |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pull_request_number`      | Pull request to snapshot. Required when invoked by `workflow_dispatch`.                                                                                              |
+| `trigger_comment`          | Default: `/snapit`. Comma seperated list of comments to write to trigger the creation of a snapshot.                                                                 |
+| `comment_prefix`           | Custom message to add to the beginning of the release GitHub comment. Default: "Test the snapshots by updating your package.json with the newly published versions:" |
+| `comment_suffix`           | Custom message to add to the end of the release GitHub comment.                                                                                                      |
+| `comment_packages`         | Filter to include specific packages in the release GitHub comment. Separate multiple packages with commas.                                                           |
+| `include_private_packages` | Include private packages in the generated snapshot output. Default: `false`.                                                                                         |
+| `comment_is_global`        | If true, the generated GitHub comment will show the command to install your packages globally. Otherwise, shows a JSON example to update local dependencies.         |
+| `cwd`                      | If specified, the action will run all commands for snapit in the specified directory.                                                                                |
+| `branch`                   | Push the changes to a branch instead of publishing to the NPM registry.                                                                                              |
+| `post_install_script`      | If specified, will run a script after dependencies are installed.                                                                                                    |
+| `build_script`             | The build script to run before publishing.                                                                                                                           |
+| `release_branch`           | Default: `changeset-release/main`. If specified, will use this branch name in place of the default                                                                   |
 
 ## Contributing
 
